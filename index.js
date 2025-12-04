@@ -106,33 +106,44 @@ app.get("/temas", (req, res) => {
   });
 });
 
-app.get("/quiz", (req, res) => {
-  const temaId = Number(req.query.temaId || 0);
-  if (!temaId) return res.status(400).json({ ok:false, message: "Falta temaId" });
+// Ruta para obtener el cuestionario de un Módulo específico
+app.get("/quiz/:moduloId", (req, res) => {
+    // 1. Obtener el ID del Módulo de los parámetros de la URL
+    const moduloId = Number(req.params.moduloId || 0);
+    if (!moduloId) return res.status(400).json({ ok: false, message: "Falta moduloId" });
 
-  const qPreg = "SELECT id, enunciado, nro FROM preguntas WHERE tema_id=? ORDER BY nro";
-  conexion.query(qPreg, [temaId], (err, pregRows) => {
-    console.log("QUERY PREGUNTAS err:", err);
-    console.log("pregRows:", pregRows);
-    if (err) return res.status(500).json({ ok:false, message: err.message });
-    if (!pregRows.length) return res.json({ ok:true, data: [] });
+    // 2. Consulta para obtener el tema_id, preguntas y opciones en un solo paso (o en dos si prefieres la estructura actual)
 
-    const ids = pregRows.map(p => p.id);
-    console.log("preguntas ids:", ids);
+    // Opción A: Consulta en dos pasos (mantiene la lógica de tu API actual, más fácil de depurar)
+    const qTema = "SELECT id FROM temas WHERE modulo_id = ? LIMIT 1";
+    conexion.query(qTema, [moduloId], (err, temaRows) => {
+        if (err) return res.status(500).json({ ok: false, message: err.message });
+        if (!temaRows.length) return res.status(404).json({ ok: false, message: "Tema no encontrado para este módulo" });
 
-    const qOpc = "SELECT id, pregunta_id, texto, es_correcta FROM opciones WHERE pregunta_id IN (?) ORDER BY id";
-    conexion.query(qOpc, [ids], (err2, opcRows) => {
-      console.log("QUERY OPCIONES err:", err2);
-      console.log("opcRows:", opcRows ? opcRows.length : opcRows);
-      if (err2) return res.status(500).json({ ok:false, message: err2.message });
+        const temaId = temaRows[0].id;
+        
+        // El resto es casi idéntico a tu lógica original, usando el temaId encontrado:
+        const qPreg = "SELECT id, enunciado, nro FROM preguntas WHERE tema_id=? ORDER BY nro";
+        conexion.query(qPreg, [temaId], (err2, pregRows) => {
+            if (err2) return res.status(500).json({ ok: false, message: err2.message });
+            if (!pregRows.length) return res.json({ ok: true, data: [] });
 
-      const mapa = {};
-      pregRows.forEach(p => mapa[p.id] = { id: p.id, enunciado: p.enunciado, nro: p.nro, opciones: [] });
-      opcRows.forEach(o => mapa[o.pregunta_id].opciones.push({ id:o.id, texto:o.texto, es_correcta: !!o.es_correcta }));
+            const ids = pregRows.map(p => p.id);
+            if (ids.length === 0) return res.json({ ok: true, data: [] }); // No hay preguntas
+            
+            const qOpc = "SELECT id, pregunta_id, texto, es_correcta FROM opciones WHERE pregunta_id IN (?) ORDER BY pregunta_id, id";
+            conexion.query(qOpc, [ids], (err3, opcRows) => {
+                if (err3) return res.status(500).json({ ok: false, message: err3.message });
 
-      res.json({ ok:true, data: Object.values(mapa) });
+                // Agrupación de Opciones en Preguntas (Tu lógica es perfecta)
+                const mapa = {};
+                pregRows.forEach(p => mapa[p.id] = { id: p.id, enunciado: p.enunciado, nro: p.nro, opciones: [] });
+                opcRows.forEach(o => mapa[o.pregunta_id].opciones.push({ id:o.id, texto:o.texto, es_correcta: !!o.es_correcta }));
+
+                res.json({ ok: true, data: Object.values(mapa) });
+            });
+        });
     });
-  });
 });
 
 app.get("/categorias", (req, res) => {
